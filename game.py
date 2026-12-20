@@ -15,7 +15,7 @@ MAX_COLORS = 8
 MAX_SLOTS = 8
 QUEUE_RUNS = 8
 
-SPOT_F = 14 + MAX_COLORS
+SPOT_F = 19 + MAX_COLORS  # 14 base features + 5 planning features
 SLOT_F = MAX_COLORS + 3
 RUN_F = MAX_COLORS + 1
 OBS_DIM = MAX_SPOTS * SPOT_F + MAX_SLOTS * SLOT_F + QUEUE_RUNS * RUN_F + MAX_COLORS + 3
@@ -111,6 +111,22 @@ class Game:
                 blk.append(n)
             self._blk = blk
         return self._blk
+
+    def blocker_sets(self):
+        """For each spot: set of OTHER spots that currently sit in its path."""
+        occ, w, h = self.occupancy(), self.w, self.h
+        res = []
+        for i, s in enumerate(self.spots):
+            dx, dy = DX[s.dir], DY[s.dir]
+            x, y, bs = s.x + dx, s.y + dy, set()
+            while 0 <= x < w and 0 <= y < h:
+                j = occ[x + y * w]
+                if j >= 0 and j != i:
+                    bs.add(j)
+                x += dx
+                y += dy
+            res.append(bs)
+        return res
 
     def _free_slot(self):
         for i, s in enumerate(self.slots):
@@ -274,6 +290,28 @@ class Game:
         wm, hm = max(self.w - 1, 1), max(self.h - 1, 1)
         front = self.queue[self.qhead] if self.qhead < len(self.queue) else -1
         parked = {p[0] for p in self.slots if p and p[2] < p[1]}
+        # planning features: blocking graph + where each color shows up in the queue
+        bsets = self.blocker_sets()
+        cur = [(sp.stack[0][0] if sp.stack and (not sp.stack[0][1] or sp.stack[0][2]) else -1) for sp in self.spots]
+        run_of, ri, qi = {}, 0, self.qhead
+        while qi < len(self.queue) and ri < QUEUE_RUNS:
+            c = self.queue[qi]
+            run_of.setdefault(c, ri)
+            while qi < len(self.queue) and self.queue[qi] == c:
+                qi += 1
+            ri += 1
+        blocking = [0] * len(self.spots)
+        blocks_front = [False] * len(self.spots)
+        blocks_parked = [False] * len(self.spots)
+        for i, bs in enumerate(bsets):
+            if not self.spots[i].stack:
+                continue
+            for j in bs:
+                blocking[j] += 1
+                if cur[i] >= 0 and cur[i] == front:
+                    blocks_front[j] = True
+                if cur[i] >= 0 and cur[i] in parked:
+                    blocks_parked[j] = True
         for i, s in enumerate(self.spots[:MAX_SPOTS]):
             if not s.stack:
                 continue
@@ -295,6 +333,12 @@ class Game:
                 out[k + 12 + MAX_COLORS] = 1.0 if color == front else 0.0
                 # 13: a not-yet-full car of this color is already parked
                 out[k + 13 + MAX_COLORS] = 1.0 if color in parked else 0.0
+                if color in run_of:  # 1.0 = this color is the next run in the queue, lower = later
+                    out[k + 14 + MAX_COLORS] = 1.0 - run_of[color] / QUEUE_RUNS
+            out[k + 15 + MAX_COLORS] = len(bsets[i]) / 4.0       # how many cars block this one
+            out[k + 16 + MAX_COLORS] = blocking[i] / 4.0         # how many cars this one blocks
+            out[k + 17 + MAX_COLORS] = 1.0 if blocks_front[i] else 0.0   # blocks a car of the color needed NOW
+            out[k + 18 + MAX_COLORS] = 1.0 if blocks_parked[i] else 0.0  # blocks a car whose color is already parked
         base = MAX_SPOTS * SPOT_F
         for j in range(MAX_SLOTS):
             k = base + j * SLOT_F
