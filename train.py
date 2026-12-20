@@ -70,6 +70,9 @@ if __name__ == "__main__":
     if resume:
         model = MaskablePPO.load(MODEL_PATH, env=env, device="cpu")
         print(f"Resumed from {MODEL_PATH}.zip at {model.num_timesteps} steps, level {a.start_level}", flush=True)
+        model.ent_coef = 0.005
+        model.learning_rate = lambda progress_remaining: 3e-5 + (3e-4 - 3e-5) * progress_remaining
+        model.batch_size = 1024
     else:
         if a.resume:
             print("No saved model found, starting from scratch.", flush=True)

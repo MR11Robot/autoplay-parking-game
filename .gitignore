@@ -226,3 +226,6 @@ __marimo__/
 # Other
 project_context.json
 *.zip
+runs/
+*.png
+*.log
